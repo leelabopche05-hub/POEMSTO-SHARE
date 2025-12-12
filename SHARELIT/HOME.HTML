@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>PoemShare</title>
+  <script src="https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js"></script>
+  <style>
+    body { font-family: sans-serif; background: #f0f0f0; margin: 0; padding: 0; }
+    .container { max-width: 700px; margin: 20px auto; background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1);}
+    h1 { text-align: center; }
+    input, textarea, select, button { width: 100%; padding: 8px; margin: 5px 0; border-radius: 4px; border: 1px solid #ccc; }
+    button { cursor: pointer; background: #4CAF50; color: white; border: none; }
+    .post { border: 1px solid #ddd; padding: 10px; margin: 10px 0; border-radius: 6px; background: #fafafa; }
+    .post-header { display: flex; justify-content: space-between; }
+    .like-btn { background: #2196F3; color: white; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
+    .medal { font-weight: bold; }
+    #login-section, #signup-section { display: none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>PoemShare</h1>
+
+    <div id="auth-section">
+      <button onclick="showLogin()">Login</button>
+      <button onclick="showSignup()">Sign Up</button>
+    </div>
+
+    <!-- Login -->
+    <div id="login-section">
+      <h3>Login</h3>
+      <input type="email" id="login-email" placeholder="Email">
+      <input type="password" id="login-password" placeholder="Password">
+      <button onclick="login()">Login</button>
+      <p id="login-error" style="color:red;"></p>
+    </div>
+
+    <!-- Signup -->
+    <div id="signup-section">
+      <h3>Sign Up</h3>
+      <input type="email" id="signup-email" placeholder="Email">
+      <input type="password" id="signup-password" placeholder="Password">
+      <button onclick="signup()">Sign Up</button>
+      <p id="signup-error" style="color:red;"></p>
+    </div>
+
+    <!-- Main App -->
+    <div id="app-section" style="display:none;">
+      <div style="text-align:right; margin-bottom:10px;">
+        <span id="user-email"></span>
+        <button onclick="logout()">Logout</button>
+      </div>
+
+      <h3>Create Post</h3>
+      <input type="text" id="post-title" placeholder="Title">
+      <select id="post-type">
+        <option>Poem</option>
+        <option>Story</option>
+      </select>
+      <textarea id="post-content" rows="4" placeholder="Write your poem or story..."></textarea>
+      <button onclick="createPost()">Publish</button>
+
+      <h3>Posts</h3>
+      <div id="posts-container"></div>
+    </div>
+  </div>
+
+<script>
+  // ====== Firebase config ======
+  const firebaseConfig = {
+    apiKey: "YOUR_API_KEY",
+    authDomain: "YOUR_PROJECT.firebaseapp.com",
+    projectId: "YOUR_PROJECT",
+    storageBucket: "YOUR_PROJECT.appspot.com",
+    messagingSenderId: "...",
+    appId: "..."
+  };
+
+  const app = firebase.initializeApp(firebaseConfig);
+  const auth = firebase.getAuth(app);
+  const db = firebase.getFirestore(app);
+
+  const postsContainer = document.getElementById('posts-container');
+  const userEmailSpan = document.getElementById('user-email');
+
+  const MEDAL_THRESHOLDS = [
+    {name:'Bronze', likes:5},
+    {name:'Silver', likes:15},
+    {name:'Gold', likes:40},
+    {name:'Platinum', likes:100}
+  ];
+
+  function showLogin(){ document.getElementById('login-section').style.display='block'; document.getElementById('signup-section').style.display='none'; }
+  function showSignup(){ document.getElementById('signup-section').style.display='block'; document.getElementById('login-section').style.display='none'; }
+
+  function signup(){
+    const email = document.getElementById('signup-email').value;
+    const password = document.getElementById('signup-password').value;
+    firebase.createUserWithEmailAndPassword(auth,email,password)
+      .then(userCredential=>{
+        console.log('Signed up', userCredential.user);
+      })
+      .catch(err=>{ document.getElementById('signup-error').innerText = err.message; });
+  }
+
+  function login(){
+    const email = document.getElementById('login-email').value;
+    const password = document.getElementById('login-password').value;
+    firebase.signInWithEmailAndPassword(auth,email,password)
+      .then(userCredential=>{
+        console.log('Logged in', userCredential.user);
+      })
+      .catch(err=>{ document.getElementById('login-error').innerText = err.message; });
+  }
+
+  function logout(){
+    firebase.signOut(auth);
+  }
+
+  firebase.onAuthStateChanged(auth, user=>{
+    if(user){
+      userEmailSpan.innerText = user.email;
+      document.getElementById('auth-section').style.display='none';
+      document.getElementById('login-section').style.display='none';
+      document.getElementById('signup-section').style.display='none';
+      document.getElementById('app-section').style.display='block';
+      loadPosts();
+    } else {
+      document.getElementById('auth-section').style.display='block';
+      document.getElementById('app-section').style.display='none';
+    }
+  });
+
+  async function createPost(){
+    const title = document.getElementById('post-title').value;
+    const content = document.getElementById('post-content').value;
+    const type = document.getElementById('post-type').value;
+    const user = auth.currentUser;
+    if(!title||!content) return alert("Fill title and content");
+
+    await firebase.addDoc(firebase.collection(db,'posts'),{
+      title, content, type,
+      authorId: user.uid,
+      authorEmail: user.email,
+      likes: 0,
+      createdAt: firebase.serverTimestamp()
+    });
+
+    document.getElementById('post-title').value='';
+    document.getElementById('post-content').value='';
+  }
+
+  function medalForLikes(likes){
+    let medal = null;
+    for(const m of [...MEDAL_THRESHOLDS].reverse()){
+      if(likes>=m.likes){ medal = m.name; break; }
+    }
+    return medal;
+  }
+
+  function computeScore(likes){ return likes*10; }
+
+  function loadPosts(){
+    const q = firebase.query(firebase.collection(db,'posts'), firebase.orderBy('createdAt','desc'));
+    firebase.onSnapshot(q, snapshot=>{
+      postsContainer.innerHTML='';
+      snapshot.docs.forEach(docSnap=>{
+        const p = docSnap.data();
+        const postDiv = document.createElement('div');
+        postDiv.className='post';
+        postDiv.innerHTML=`
+          <div class="post-header">
+            <div>${p.type} • ${p.authorEmail}</div>
+            <div>Likes: ${p.likes ?? 0}<br>Score: ${computeScore(p.likes ?? 0)}<br>Medal: <span class="medal">${medalForLikes(p.likes ?? 0) ?? '-'}</span></div>
+          </div>
+          <h4>${p.title}</h4>
+          <p>${p.content}</p>
+          <button class="like-btn">Like</button>
+        `;
+        postDiv.querySelector('button').onclick = async ()=>{
+          const docRef = firebase.doc(db,'posts',docSnap.id);
+          await firebase.updateDoc(docRef, {likes: firebase.increment(1)});
+        }
+        postsContainer.appendChild(postDiv);
+      });
+    });
+  }
+</script>
+<script type="module">
+  // Import the functions you need from the SDKs you need
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
+  import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-analytics.js";
+  // TODO: Add SDKs for Firebase products that you want to use
+  // https://firebase.google.com/docs/web/setup#available-libraries
+
+  // Your web app's Firebase configuration
+  // For Firebase JS SDK v7.20.0 and later, measurementId is optional
+  const firebaseConfig = {
+    apiKey: "AIzaSyBYnxYnXBS28e5uXBPIB_hjcxUdlEInEVs",
+    authDomain: "posto-ec9bd.firebaseapp.com",
+    projectId: "posto-ec9bd",
+    storageBucket: "posto-ec9bd.firebasestorage.app",
+    messagingSenderId: "928696267636",
+    appId: "1:928696267636:web:e352c7d161430db5a43221",
+    measurementId: "G-GCP5EMCDVQ"
+  };
+
+  // Initialize Firebase
+  const app = initializeApp(firebaseConfig);
+  const analytics = getAnalytics(app);
+</script>
+</body>
+</html>
